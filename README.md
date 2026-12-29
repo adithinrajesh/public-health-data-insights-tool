@@ -11,7 +11,7 @@ A Flask web application for exploring a healthcare dataset of ~55,500 patient ad
 
 - **Filtering:** combine filters on age, gender, hospital, medical condition, doctor, admission date and billing amount, with paginated results and input validation
 - **Summaries:** group by any categorical column and aggregate with mean, min, max or count
-- **Curated visualisations:** 18 charts covering demographics, admissions, billing, conditions, medications, test results, length of stay and correlations (Matplotlib and Seaborn)
+- **Curated visualisations:** 17 charts covering demographics, admissions, billing, conditions, medications, test results, length of stay and correlations (Matplotlib and Seaborn)
 - **Patient management (CRUD):** create, read, update and delete patient records through a JSON API
 - **CSV export:** download filtered records or summary tables
 - **Activity logging:** filters, summaries, exports and record changes are logged to `logs/app.log`
