@@ -2,13 +2,13 @@ import sqlite3
 import pandas as pd
 import os
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "..", "db", "health_data.db")
-DB_PATH = os.path.abspath(DB_PATH)
-os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
+from src.config import get_db_path
+
 
 def create_connection():
-    conn = sqlite3.connect(DB_PATH)
-    return conn
+    db_path = get_db_path()
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    return sqlite3.connect(db_path)
 
 def create_table():
     conn = create_connection()

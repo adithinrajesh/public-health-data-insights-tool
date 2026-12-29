@@ -1,90 +1,103 @@
-import pytest
 import pandas as pd
-import src.analysis
+import pytest
+
 from src.analysis import (
-    filter_by_hospital,
-    filter_by_gender,
-    filter_by_age_range,
-    filter_by_admission_date,
-    summary_by_hospital,
-    summary_by_medical_condition,
-    trend_admissions_over_time,
-    billing_stats
+    build_summary,
+    filter_patients,
+    get_summary,
+    get_unique_values,
+    group_summary,
 )
 
-# --------------------------
-# Filtering tests
-# --------------------------
 
-def test_filter_by_hospital_existing():
-    df = filter_by_hospital("General Hospital")
-    assert isinstance(df, pd.DataFrame)
-    assert "Hospital" in df.columns
-    assert all(df["Hospital"] == "General Hospital")
+def test_filter_without_arguments_returns_all_patients(test_db):
+    assert len(filter_patients()) == 4
 
-def test_filter_by_hospital_nonexistent():
-    df = filter_by_hospital("NonExistentHospital")
-    assert df.empty
 
-def test_filter_by_gender_existing():
-    df = filter_by_gender("Male")
-    assert isinstance(df, pd.DataFrame)
-    assert all(df["Gender"] == "Male")
+def test_filter_by_age_range(test_db):
+    df = filter_patients(min_age=30, max_age=50)
 
-def test_filter_by_gender_nonexistent():
-    df = filter_by_gender("UnknownGender")
-    assert df.empty
+    assert sorted(df["Age"]) == [33, 45]
 
-def test_filter_by_age_range_normal():
-    df = filter_by_age_range(20, 40)
-    assert isinstance(df, pd.DataFrame)
-    assert df["Age"].min() >= 20
-    assert df["Age"].max() <= 40
 
-def test_filter_by_age_range_no_results():
-    df = filter_by_age_range(200, 300)  # impossible age range
-    assert df.empty
+def test_filter_by_gender_and_hospital(test_db):
+    df = filter_patients(gender="Female", hospital="General Hospital")
 
-def test_filter_by_admission_date_valid():
-    df = filter_by_admission_date("2023-01-01", "2023-12-31")
-    assert isinstance(df, pd.DataFrame)
-    # Dates within range
-    if not df.empty:
-        assert df["DateOfAdmission"].min() >= "2023-01-01"
-        assert df["DateOfAdmission"].max() <= "2023-12-31"
+    assert sorted(df["Name"]) == ["alice smith", "carol white"]
 
-def test_filter_by_admission_date_no_results():
-    df = filter_by_admission_date("1900-01-01", "1900-12-31")
-    assert df.empty
 
-# --------------------------
-# Summary tests
-# --------------------------
+def test_condition_and_doctor_use_partial_matches(test_db):
+    assert len(filter_patients(condition="diab")) == 2
+    assert len(filter_patients(doctor="Adams")) == 2
 
-def test_summary_by_hospital():
-    df = summary_by_hospital()
-    assert isinstance(df, pd.DataFrame)
-    assert "Hospital" in df.columns
-    assert "PatientCount" in df.columns
-    assert "AvgBilling" in df.columns
-    # PatientCount should be >= 0
-    assert all(df["PatientCount"] >= 0)
 
-def test_summary_by_medical_condition():
-    df = summary_by_medical_condition()
-    assert isinstance(df, pd.DataFrame)
-    assert "MedicalCondition" in df.columns
-    assert "PatientCount" in df.columns
+def test_filter_by_admission_date_range(test_db):
+    df = filter_patients(ad_start="2023-01-01", ad_end="2023-03-31")
 
-def test_trend_admissions_over_time():
-    df = trend_admissions_over_time()
-    assert isinstance(df, pd.DataFrame)
-    assert "Month" in df.columns
-    assert "Admissions" in df.columns
+    assert sorted(df["Name"]) == ["alice smith", "bob jones"]
 
-def test_billing_stats():
-    df = billing_stats()
-    assert isinstance(df, pd.DataFrame)
-    assert "MinBill" in df.columns
-    assert "MaxBill" in df.columns
-    assert "AvgBill" in df.columns
+
+def test_filter_by_billing_range(test_db):
+    df = filter_patients(bill_min=1000, bill_max=4000)
+
+    assert sorted(df["BillingAmount"]) == [1200.0, 3400.0]
+
+
+def test_filter_with_no_matches_is_empty(test_db):
+    assert filter_patients(min_age=120).empty
+
+
+def test_get_unique_values_only_allows_known_columns(test_db):
+    assert get_unique_values("Hospital") == ["City Hospital", "General Hospital"]
+    assert get_unique_values("Name; DROP TABLE patients") == []
+
+
+SAMPLE = pd.DataFrame(
+    {"Hospital": ["A", "A", "B"], "BillingAmount": [100.0, 300.0, 50.0]}
+)
+
+
+@pytest.mark.parametrize(
+    "agg_type, expected", [("mean", 150.0), ("min", 50.0), ("max", 300.0), ("count", 3)]
+)
+def test_get_summary(agg_type, expected):
+    assert get_summary(SAMPLE, "BillingAmount", agg_type) == expected
+
+
+def test_get_summary_unknown_column_and_function():
+    assert get_summary(SAMPLE, "Missing") is None
+    with pytest.raises(ValueError):
+        get_summary(SAMPLE, "BillingAmount", "median")
+
+
+def test_group_summary():
+    result = group_summary(SAMPLE, "Hospital", "BillingAmount", "mean")
+
+    assert result.to_dict("list") == {"Hospital": ["A", "B"], "BillingAmount": [200.0, 50.0]}
+
+
+def test_build_summary_group_only_counts_rows():
+    result = build_summary(SAMPLE, group_by="Hospital")
+
+    assert result.to_dict("list") == {"Hospital": ["A", "B"], "Count": [2, 1]}
+
+
+def test_build_summary_group_with_aggregation():
+    result = build_summary(SAMPLE, "Hospital", "BillingAmount", "max")
+
+    assert result.to_dict("list") == {"Hospital": ["A", "B"], "BillingAmount": [300.0, 50.0]}
+
+
+def test_build_summary_aggregation_without_grouping():
+    result = build_summary(SAMPLE, agg_column="BillingAmount", agg_func="mean")
+
+    assert result.to_dict("list") == {"BillingAmount": [150.0]}
+
+
+def test_build_summary_with_nothing_selected_counts_records():
+    assert build_summary(SAMPLE).to_dict("list") == {"Total Records": [3]}
+
+
+def test_build_summary_rejects_unknown_columns():
+    with pytest.raises(ValueError):
+        build_summary(SAMPLE, group_by="Missing")

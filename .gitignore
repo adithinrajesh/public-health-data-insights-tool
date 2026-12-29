@@ -1,7 +1,11 @@
 __pycache__/
 *.pyc
+.pytest_cache/
+.venv/
+venv/
 *.sqlite
 .env
 logs/
 exports/
-db/*.db
+db/test_*.db
+.DS_Store

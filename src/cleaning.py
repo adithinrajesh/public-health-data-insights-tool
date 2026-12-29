@@ -1,13 +1,12 @@
-import pandas as pd
 import sqlite3
-from datetime import datetime
-import os
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "..", "db", "health_data.db")
-DB_PATH = os.path.abspath(DB_PATH)
+import pandas as pd
+
+from src.config import get_db_path
+
 
 def create_connection():
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(get_db_path())
 
 def load_data_from_db():
     conn = create_connection()
@@ -61,9 +60,8 @@ def save_cleaned_data(df: pd.DataFrame):
     conn.close()
     print("Cleaned data saved to database")
 
-import sqlite3
 def save_to_db(df: pd.DataFrame):
     """Save dataframe to the correct SQLite DB."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = create_connection()
     df.to_sql("patients", conn, if_exists="replace", index=False)
     conn.close()
