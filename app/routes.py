@@ -1,5 +1,5 @@
-from flask import Blueprint, render_template, request, send_file, jsonify, render_template, Response
-from src.analysis import filter_patients
+from flask import Blueprint, render_template, request, send_file, jsonify, Response
+from src.analysis import build_summary, filter_patients
 from src.logging_setup import logger
 import pandas as pd
 import io
@@ -101,7 +101,7 @@ def filter_process():
         total_pages = (total_rows + per_page - 1) // per_page
 
         # Paginate
-        df_page = df.iloc[offset:offset+per_page]
+        df_page = df.iloc[offset:offset+per_page].copy()
 
         # --------------------
         # FORMAT DATE COLUMNS
@@ -130,7 +130,7 @@ def filter_process():
             "Medication": "Medication",
             "TestResults": "Test Results"
         }
-        df_page.rename(columns=col_map, inplace=True)
+        df_page = df_page.rename(columns=col_map)
 
         # --------------------
         # CONVERT TO HTML
@@ -172,50 +172,11 @@ def summary_process():
         df = load_data_from_db()
         df = clean_data(df)
 
-        # Convert empty strings or "none" to None
-        if agg_func in [None, "", "none"]:
-            agg_func = None
-        if agg_column == "":
-            agg_column = None
-        if group_by == "":
-            group_by = None
-
         # If nothing selected, return alert
         if not group_by and not agg_column:
             return "<div class='alert'>Please select an option above to display summary.</div>"
 
-        # Grouping + optional aggregation
-        if group_by:
-            if agg_column and agg_func:  # Group + aggregation
-                grouped = df.groupby(group_by)[agg_column]
-                if agg_func == "mean":
-                    result = grouped.mean().reset_index()
-                elif agg_func == "min":
-                    result = grouped.min().reset_index()
-                elif agg_func == "max":
-                    result = grouped.max().reset_index()
-                elif agg_func == "count":
-                    result = grouped.count().reset_index()
-                else:
-                    result = grouped.count().reset_index()
-            else:  # Group only → count rows per group
-                result = df.groupby(group_by).size().reset_index(name="Count")
-        else:
-            # No grouping, only aggregation
-            if agg_column and agg_func:
-                if agg_func == "mean":
-                    result = pd.DataFrame({agg_column: [df[agg_column].mean()]})
-                elif agg_func == "min":
-                    result = pd.DataFrame({agg_column: [df[agg_column].min()]})
-                elif agg_func == "max":
-                    result = pd.DataFrame({agg_column: [df[agg_column].max()]})
-                elif agg_func == "count":
-                    result = pd.DataFrame({agg_column: [df[agg_column].count()]})
-                else:
-                    result = pd.DataFrame({agg_column: [df[agg_column].count()]})
-            else:
-                # Neither grouping nor aggregation → total rows
-                result = pd.DataFrame({"Total Records": [len(df)]})
+        result = build_summary(df, group_by, agg_column, agg_func)
 
         # Pretty column names
         result.columns = [col.replace("_", " ").title() for col in result.columns]
@@ -391,6 +352,16 @@ def curated_visualisation():
 
 crud_bp = Blueprint("crud", __name__)
 
+
+def to_json_records(df):
+    """Convert patient rows to JSON-safe dicts: ISO date strings and None for missing values."""
+    df = df.copy()
+    for date_col in ["DateOfAdmission", "DischargeDate"]:
+        if date_col in df.columns:
+            df[date_col] = pd.to_datetime(df[date_col], errors="coerce").dt.strftime("%Y-%m-%d")
+    df = df.astype(object).where(pd.notna(df), None)
+    return df.to_dict(orient="records")
+
 @crud_bp.route("/crud", methods=["GET"])
 def crud_page():
     return render_template("crud.html")
@@ -403,7 +374,7 @@ def read_patients():
     total = len(df)
     start, end = (page-1)*per_page, page*per_page
     page_df = df.iloc[start:end]
-    return jsonify({"data": page_df.to_dict(orient="records"), "total": total})
+    return jsonify({"data": to_json_records(page_df), "total": total})
 
 @crud_bp.route("/crud/get/<int:patient_id>", methods=["GET"])
 def get_patient(patient_id):
@@ -411,7 +382,7 @@ def get_patient(patient_id):
     patient = df[df["id"] == patient_id]
     if patient.empty:
         return jsonify({"error": "Patient not found"}), 404
-    return patient.iloc[0].to_dict()
+    return jsonify(to_json_records(patient)[0])
 
 @crud_bp.route("/crud/create", methods=["POST"])
 def create_patient():
@@ -519,36 +490,7 @@ def export_summary():
         agg_func = data.get("agg_func")
 
         df = clean_data(load_data_from_db())
-
-        if group_by:
-            if agg_column and agg_func:
-                grouped = df.groupby(group_by)[agg_column]
-                if agg_func == "mean":
-                    result = grouped.mean().reset_index()
-                elif agg_func == "min":
-                    result = grouped.min().reset_index()
-                elif agg_func == "max":
-                    result = grouped.max().reset_index()
-                elif agg_func == "count":
-                    result = grouped.count().reset_index()
-                else:
-                    result = grouped.count().reset_index()
-            else:
-                result = df.groupby(group_by).size().reset_index(name="Count")
-        else:
-            if agg_column and agg_func:
-                if agg_func == "mean":
-                    result = pd.DataFrame({agg_column: [df[agg_column].mean()]})
-                elif agg_func == "min":
-                    result = pd.DataFrame({agg_column: [df[agg_column].min()]})
-                elif agg_func == "max":
-                    result = pd.DataFrame({agg_column: [df[agg_column].max()]})
-                elif agg_func == "count":
-                    result = pd.DataFrame({agg_column: [df[agg_column].count()]})
-                else:
-                    result = pd.DataFrame({agg_column: [df[agg_column].count()]})
-            else:
-                result = pd.DataFrame({"Total Records": [len(df)]})
+        result = build_summary(df, group_by, agg_column, agg_func)
 
         csv_data = result.to_csv(index=False)
 

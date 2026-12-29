@@ -1,15 +1,16 @@
 import sqlite3
-import pandas as pd
-import os
 
-# Database path
-DB_PATH = os.path.join(os.path.dirname(__file__), "..", "db", "health_data.db")
-DB_PATH = os.path.abspath(DB_PATH)
+import pandas as pd
+
+
+from src.config import get_db_path
+
+SUMMARY_FUNCTIONS = ("mean", "min", "max", "count")
 
 
 def get_connection():
     """Return a sqlite3 connection."""
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(get_db_path())
 
 # -------------------------------
 # Fetch unique values for a column
@@ -150,3 +151,33 @@ def trend_over_time(df, date_col, value_col, freq="M"):
     df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
     trend = df.groupby(pd.Grouper(key=date_col, freq=freq))[value_col].mean().reset_index()
     return trend
+
+
+def build_summary(df, group_by=None, agg_column=None, agg_func=None):
+    """
+    Build the summary table used by the Summary page and its CSV export.
+
+    - group_by only: number of records per group
+    - group_by + agg_column + agg_func: aggregate per group
+    - agg_column + agg_func only: a single aggregate over all records
+    - nothing selected: total number of records
+    Unknown aggregation functions fall back to count.
+    """
+    group_by = group_by or None
+    agg_column = agg_column or None
+    agg_func = None if agg_func in (None, "", "none") else agg_func
+    if agg_func is not None and agg_func not in SUMMARY_FUNCTIONS:
+        agg_func = "count"
+
+    for column in (group_by, agg_column):
+        if column is not None and column not in df.columns:
+            raise ValueError(f"Unknown column: {column}")
+
+    if group_by:
+        if agg_column and agg_func:
+            return df.groupby(group_by)[agg_column].agg(agg_func).reset_index()
+        return df.groupby(group_by).size().reset_index(name="Count")
+
+    if agg_column and agg_func:
+        return pd.DataFrame({agg_column: [df[agg_column].agg(agg_func)]})
+    return pd.DataFrame({"Total Records": [len(df)]})

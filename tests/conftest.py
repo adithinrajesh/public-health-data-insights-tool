@@ -1,48 +1,43 @@
-import pytest
-import sqlite3
-import os
 import pandas as pd
+import pytest
 
-TEST_DB = "db/test_health.db"
+from app import create_app
+from src.database import create_table, load_csv_to_db
 
-@pytest.fixture(scope="session", autouse=True)
-def setup_test_database():
-    # Ensure db folder exists
-    os.makedirs("db", exist_ok=True)
+SAMPLE_ROWS = [
+    # Name, Age, Gender, Blood Type, Medical Condition, Date of Admission, Doctor, Hospital,
+    # Insurance Provider, Billing Amount, Room Number, Admission Type, Discharge Date,
+    # Medication, Test Results
+    ["alice smith", 25, "Female", "O+", "Asthma", "2023-01-05", "Dr. Adams", "General Hospital",
+     "Aetna", 1200.0, 101, "Emergency", "2023-01-10", "Ibuprofen", "Normal"],
+    ["bob jones", 45, "Male", "A-", "Diabetes", "2023-03-01", "Dr. Brown", "City Hospital",
+     "Medicare", 3400.0, 202, "Elective", "2023-03-05", "Aspirin", "Abnormal"],
+    ["carol white", 67, "Female", "B+", "Diabetes", "2022-11-20", "Dr. Adams", "General Hospital",
+     "Medicare", 5600.0, 303, "Urgent", "2022-12-01", "Paracetamol", "Inconclusive"],
+    ["dan green", 33, "Male", "AB+", "Hypertension", "2023-06-15", "Dr. Clark", "City Hospital",
+     "Cigna", 800.0, 404, "Emergency", "2023-06-18", "Lipitor", "Normal"],
+]
+COLUMNS = [
+    "Name", "Age", "Gender", "Blood Type", "Medical Condition", "Date of Admission", "Doctor",
+    "Hospital", "Insurance Provider", "Billing Amount", "Room Number", "Admission Type",
+    "Discharge Date", "Medication", "Test Results",
+]
 
-    # Create test database
-    conn = sqlite3.connect(TEST_DB)
-    cursor = conn.cursor()
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS patients (
-            Age INTEGER,
-            Gender TEXT,
-            Hospital TEXT,
-            Doctor TEXT,
-            AdmissionType TEXT,
-            MedicalCondition TEXT,
-            DateOfAdmission TEXT,
-            DischargeDate TEXT,
-            BillingAmount REAL,
-            InsuranceProvider TEXT,
-            TestResults TEXT,
-            BloodType TEXT,
-            Medication TEXT
-        )
-    """)
+@pytest.fixture
+def test_db(tmp_path, monkeypatch):
+    """Point the app at a fresh SQLite database loaded with a few sample patients."""
+    monkeypatch.setenv("HEALTH_DB_PATH", str(tmp_path / "test_health.db"))
+    csv_path = tmp_path / "sample.csv"
+    pd.DataFrame(SAMPLE_ROWS, columns=COLUMNS).to_csv(csv_path, index=False)
+    create_table()
+    load_csv_to_db(csv_path)
+    return tmp_path / "test_health.db"
 
-    sample_data = [
-        (25, "Male", "General Hospital", "Dr. A", "Emergency", "Flu", "2023-01-05", "2023-01-10", 200.0, "AIA", "Positive", "O+", "Med1"),
-        (35, "Female", "City Hospital", "Dr. B", "Routine", "Covid", "2023-03-01", "2023-03-05", 500.0, "AXA", "Negative", "A+", "Med2"),
-    ]
 
-    cursor.executemany("""
-        INSERT INTO patients VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, sample_data)
-
-    conn.commit()
-    conn.close()
-
-    # Modify environment variable so analysis.py uses test DB
-    os.environ["TEST_DB_PATH"] = os.path.abspath(TEST_DB)
+@pytest.fixture
+def client(test_db):
+    app = create_app()
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        yield client
